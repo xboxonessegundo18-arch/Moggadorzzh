@@ -1,0 +1,471 @@
+local P=game.Players.LocalPlayer
+local PS=game:GetService("Players")
+local UIS=game:GetService("UserInputService")
+local cam=workspace.CurrentCamera
+
+local RunS=game:GetService("RunService")
+local function boostSim()
+    pcall(sethiddenproperty,P,"SimulationRadius",1e9)
+    pcall(function() P.MaximumSimulationRadius=1e9 end)
+end
+-- reaplica o raio de simulacao a cada frame enquanto algum modo ou o ATACAR esta ligado
+local simConn local simMode,simAtk=false,false
+local function syncSim()
+    if simMode or simAtk then
+        if not simConn then
+            boostSim()
+            simConn=RunS.Heartbeat:Connect(boostSim)
+        end
+    elseif simConn then
+        simConn:Disconnect() simConn=nil
+    end
+end
+
+local gui=Instance.new("ScreenGui")
+gui.Name="TresColado" gui.ResetOnSpawn=false gui.IgnoreGuiInset=true
+gui.Parent=P:WaitForChild("PlayerGui")
+
+local function drag(handle,mover)
+    mover=mover or handle
+    local d,s,p0
+    handle.InputBegan:Connect(function(i)
+        if i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseButton1 then
+            d=true s=i.Position p0=mover.Position
+        end
+    end)
+    UIS.InputChanged:Connect(function(i)
+        if d and (i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseMovement) then
+            local x=i.Position-s
+            mover.Position=UDim2.new(p0.X.Scale,p0.X.Offset+x.X,p0.Y.Scale,p0.Y.Offset+x.Y)
+        end
+    end)
+    UIS.InputEnded:Connect(function()
+        d=false
+    end)
+end
+
+local ball=Instance.new("TextButton")
+ball.Size=UDim2.new(0,52,0,52) ball.Position=UDim2.new(0,14,0.4,0)
+ball.BackgroundColor3=Color3.fromRGB(150,0,220) ball.Text="⚙" ball.TextColor3=Color3.new(1,1,1)
+ball.Font=Enum.Font.GothamBold ball.TextSize=22 ball.BorderSizePixel=0 ball.Parent=gui
+Instance.new("UICorner",ball).CornerRadius=UDim.new(1,0)
+drag(ball)
+
+local panel=Instance.new("Frame")
+panel.Size=UDim2.new(0,250,0,580) panel.Position=UDim2.new(0,80,0.3,0)
+panel.BackgroundColor3=Color3.fromRGB(22,22,28) panel.BorderSizePixel=0
+panel.Visible=false panel.Parent=gui
+Instance.new("UICorner",panel).CornerRadius=UDim.new(0,12)
+local PSC=0.75 -- tamanho do painel (1 = original, menor = mais pequeno)
+local pscale=Instance.new("UIScale") pscale.Scale=PSC pscale.Parent=panel
+
+local tb=Instance.new("TextButton")
+tb.Size=UDim2.new(1,0,0,34) tb.BackgroundColor3=Color3.fromRGB(35,35,45)
+tb.Text="  PAINEL  ⋮⋮" tb.TextColor3=Color3.fromRGB(0,255,150)
+tb.Font=Enum.Font.GothamBold tb.TextSize=13 tb.TextXAlignment=Enum.TextXAlignment.Left
+tb.BorderSizePixel=0 tb.Parent=panel
+Instance.new("UICorner",tb).CornerRadius=UDim.new(0,12)
+drag(tb,panel)
+
+local function mk(t,x,y,sz)
+    local b=Instance.new("TextButton")
+    b.Size=sz b.Position=UDim2.new(x,10,0,y)
+    b.BackgroundColor3=Color3.fromRGB(60,60,70) b.Text=t
+    b.TextColor3=Color3.new(1,1,1) b.Font=Enum.Font.GothamBold
+    b.TextSize=10 b.BorderSizePixel=0 b.Parent=panel
+    Instance.new("UICorner",b).CornerRadius=UDim.new(0,6)
+    return b
+end
+
+local HALF=UDim2.new(0.5,-15,0,30)
+local bN=mk("NORMAL: OFF",0,40,HALF)
+local bB=mk("BUG: OFF",0.5,40,HALF)
+local bR=mk("REDEMOINHO: OFF",0,74,HALF)
+local bA=mk("ANTI HACK: OFF",0.5,74,HALF)
+
+-- DISTANCIA (vale para NORMAL, BUG e REDEMOINHO): multiplicador DM
+local DM,DSTEP,DMIN,DMAX=1,1.25,0.15,8
+local bF=mk("LONGE +",0,400,HALF)
+local bC=mk("PERTO -",0.5,400,HALF)
+bF.BackgroundColor3=Color3.fromRGB(0,140,255)
+bC.BackgroundColor3=Color3.fromRGB(0,140,255)
+local dl=Instance.new("TextLabel")
+dl.Size=UDim2.new(1,-20,0,20) dl.Position=UDim2.new(0,10,0,436)
+dl.BackgroundTransparency=1 dl.Text="distancia: x1.00" dl.TextColor3=Color3.fromRGB(0,255,150)
+dl.Font=Enum.Font.GothamBold dl.TextSize=11 dl.Parent=panel
+local function setDM(v)
+    DM=math.clamp(v,DMIN,DMAX)
+    dl.Text=string.format("distancia: x%.2f",DM)
+end
+bF.MouseButton1Click:Connect(function() setDM(DM*DSTEP) end)
+bC.MouseButton1Click:Connect(function() setDM(DM/DSTEP) end)
+
+-- VISITAR: leva seu personagem ate o bloco teimoso por um instante (pega a posse da fisica) e volta
+local VISIT=false -- liga/desliga pelo botao ALERTA no fim do painel
+local VIS_HOLD,VIS_CD,VIS_UP=0.6,8,3
+local visit=nil
+local lastVis=setmetatable({},{__mode="k"})
+
+-- GIRO do REDEMOINHO (rad/s): MS atual, passos de x1.25
+local MS,MSTEP,MMIN,MMAX=1.2,1.25,0.1,20
+local bGF=mk("GIRO +",0,458,HALF)
+local bGC=mk("GIRO -",0.5,458,HALF)
+bGF.BackgroundColor3=Color3.fromRGB(150,0,220)
+bGC.BackgroundColor3=Color3.fromRGB(150,0,220)
+local gl=Instance.new("TextLabel")
+gl.Size=UDim2.new(1,-20,0,20) gl.Position=UDim2.new(0,10,0,494)
+gl.BackgroundTransparency=1 gl.Text="giro: 1.20" gl.TextColor3=Color3.fromRGB(0,255,150)
+gl.Font=Enum.Font.GothamBold gl.TextSize=11 gl.Parent=panel
+local function setMS(v)
+    MS=math.clamp(v,MMIN,MMAX)
+    gl.Text=string.format("giro: %.2f",MS)
+end
+bGF.MouseButton1Click:Connect(function() setMS(MS*MSTEP) end)
+bGC.MouseButton1Click:Connect(function() setMS(MS/MSTEP) end)
+
+-- botao pequeno: teleporta seu personagem nos blocos teimosos (comeca desligado)
+local bV=mk("ALERTA: TELEPORTA NOS BLOCOS: OFF",0,520,UDim2.new(1,-20,0,24))
+bV.TextSize=9
+bV.MouseButton1Click:Connect(function()
+    VISIT=not VISIT
+    bV.Text="ALERTA: TELEPORTA NOS BLOCOS: "..(VISIT and "ON" or "OFF")
+    bV.BackgroundColor3=VISIT and Color3.fromRGB(200,120,0) or Color3.fromRGB(60,60,70)
+end)
+
+-- ABA FORMAS (abre ao lado do painel): formatos do REDEMOINHO e do NORMAL
+local rshape,nshape="anel","bola"
+do
+local panel2=Instance.new("Frame")
+panel2.Size=UDim2.new(0,170,0,356) panel2.Position=UDim2.new(1,8,0,0)
+panel2.BackgroundColor3=Color3.fromRGB(22,22,28) panel2.BorderSizePixel=0
+panel2.Visible=false panel2.Parent=panel
+Instance.new("UICorner",panel2).CornerRadius=UDim.new(0,12)
+local function lab(t,y,col)
+    local l=Instance.new("TextLabel")
+    l.Size=UDim2.new(1,-20,0,20) l.Position=UDim2.new(0,10,0,y)
+    l.BackgroundTransparency=1 l.Text=t l.TextColor3=col
+    l.Font=Enum.Font.GothamBold l.TextSize=11 l.Parent=panel2
+end
+lab("FORMAS",8,Color3.fromRGB(0,255,150))
+lab("REDEMOINHO",32,Color3.fromRGB(255,200,60))
+lab("NORMAL",220,Color3.fromRGB(255,200,60))
+local FULL=UDim2.new(1,-20,0,28)
+local function sb(t,y) local b=mk(t,0,y,FULL) b.Parent=panel2 return b end
+local sA=sb("ANEL (PADRAO)",54)
+local sT=sb("TORNADO",86)
+local sF=sb("FUNIL",118)
+local sH=sb("CORACAO PRA CIMA",150)
+local sB=sb("BOLA GIGANTE",182)
+local nB=sb("BOLA (PADRAO)",242)
+local nH=sb("CORACAO",274)
+local nD=sb("CABO / TRONCO",306)
+local function paintShapes()
+    local on,off=Color3.fromRGB(0,180,90),Color3.fromRGB(60,60,70)
+    sA.BackgroundColor3=rshape=="anel" and on or off
+    sT.BackgroundColor3=rshape=="tornado" and on or off
+    sF.BackgroundColor3=rshape=="funil" and on or off
+    sH.BackgroundColor3=rshape=="coracao" and on or off
+    sB.BackgroundColor3=rshape=="bola" and on or off
+    nB.BackgroundColor3=nshape=="bola" and on or off
+    nH.BackgroundColor3=nshape=="coracao" and on or off
+    nD.BackgroundColor3=nshape=="funil" and on or off
+end
+paintShapes()
+sA.MouseButton1Click:Connect(function() rshape="anel" paintShapes() end)
+sT.MouseButton1Click:Connect(function() rshape="tornado" paintShapes() end)
+sF.MouseButton1Click:Connect(function() rshape="funil" paintShapes() end)
+sH.MouseButton1Click:Connect(function() rshape="coracao" paintShapes() end)
+sB.MouseButton1Click:Connect(function() rshape="bola" paintShapes() end)
+nB.MouseButton1Click:Connect(function() nshape="bola" paintShapes() end)
+nH.MouseButton1Click:Connect(function() nshape="coracao" paintShapes() end)
+nD.MouseButton1Click:Connect(function() nshape="funil" paintShapes() end)
+local bTab=mk("ABRIR FORMAS",0,548,UDim2.new(1,-20,0,22))
+bTab.TextSize=9
+bTab.MouseButton1Click:Connect(function()
+    panel2.Visible=not panel2.Visible
+    bTab.Text=panel2.Visible and "FECHAR FORMAS" or "ABRIR FORMAS"
+end)
+end
+
+local cnt=Instance.new("TextLabel")
+cnt.Size=UDim2.new(1,-20,0,20) cnt.Position=UDim2.new(0,10,0,108)
+cnt.BackgroundTransparency=1 cnt.Text="blocos: 0 | -" cnt.TextColor3=Color3.fromRGB(0,255,150)
+cnt.Font=Enum.Font.GothamBold cnt.TextSize=11 cnt.Parent=panel
+
+local sp=Instance.new("Frame")
+sp.Size=UDim2.new(1,-20,0,1) sp.Position=UDim2.new(0,10,0,132)
+sp.BackgroundColor3=Color3.fromRGB(60,60,75) sp.BorderSizePixel=0 sp.Parent=panel
+
+local nBox=Instance.new("TextBox")
+nBox.Size=UDim2.new(1,-20,0,32) nBox.Position=UDim2.new(0,10,0,140)
+nBox.BackgroundColor3=Color3.fromRGB(40,40,48) nBox.Text=""
+nBox.PlaceholderText="nome ou @ (min 2 letras)" nBox.TextColor3=Color3.new(1,1,1)
+nBox.PlaceholderColor3=Color3.fromRGB(140,140,150) nBox.Font=Enum.Font.Gotham
+nBox.TextSize=12 nBox.BorderSizePixel=0 nBox.ClearTextOnFocus=false nBox.Parent=panel
+Instance.new("UICorner",nBox).CornerRadius=UDim.new(0,8)
+
+local bS=Instance.new("TextButton")
+bS.Size=UDim2.new(1,-20,0,32) bS.Position=UDim2.new(0,10,0,176)
+bS.BackgroundColor3=Color3.fromRGB(0,140,255) bS.Text="BUSCAR"
+bS.TextColor3=Color3.new(1,1,1) bS.Font=Enum.Font.GothamBold bS.TextSize=12
+bS.BorderSizePixel=0 bS.Parent=panel
+Instance.new("UICorner",bS).CornerRadius=UDim.new(0,8)
+
+local res=Instance.new("ScrollingFrame")
+res.Size=UDim2.new(1,-20,0,110) res.Position=UDim2.new(0,10,0,214)
+res.BackgroundColor3=Color3.fromRGB(30,30,38) res.BorderSizePixel=0
+res.ScrollBarThickness=6 res.CanvasSize=UDim2.new(0,0,0,0) res.Parent=panel
+Instance.new("UICorner",res).CornerRadius=UDim.new(0,8)
+local ll=Instance.new("UIListLayout") ll.Padding=UDim.new(0,4) ll.Parent=res
+
+local tl=Instance.new("TextLabel")
+tl.Size=UDim2.new(1,-20,0,22) tl.Position=UDim2.new(0,10,0,330)
+tl.BackgroundTransparency=1 tl.Text="alvo: nenhum" tl.TextColor3=Color3.new(1,1,1)
+tl.Font=Enum.Font.GothamBold tl.TextSize=11 tl.Parent=panel
+
+local bT=Instance.new("TextButton")
+bT.Size=UDim2.new(1,-20,0,34) bT.Position=UDim2.new(0,10,0,356)
+bT.BackgroundColor3=Color3.fromRGB(200,40,40) bT.Text="ATACAR: OFF"
+bT.TextColor3=Color3.new(1,1,1) bT.Font=Enum.Font.GothamBold bT.TextSize=12
+bT.BorderSizePixel=0 bT.Parent=panel
+Instance.new("UICorner",bT).CornerRadius=UDim.new(0,8)
+
+ball.MouseButton1Click:Connect(function() panel.Visible=not panel.Visible end)
+
+local mode="none" local gen=0
+local col,sl={},{} local dirty=true local lastCF
+local owned,aset={},{}
+local SCAN=400 local EVERY=10 local sc=0
+local SD,ST,ML=10,1.0,40
+-- NORMAL: NR raio da bola | NLAY espessura | NOFF distancia da bola na frente da camera (0 = centrada em voce) | NFS suavizacao da direcao da camera
+-- NGK forca de cola | NBRK raio do freio | NPF velocidade maxima | NSV suavizacao da velocidade do jogador
+-- ONLYBIG=true: so pega peca grande (maior dimensao >= BIGSZ) ate BIGR de distancia; false = pega tudo + as grandes
+local NR,NLAY,NOFF,NGK,NBRK,NPF,NSV,NFS=6,2,12,18,0.6,2500,0.25,0.15
+local nslot={} local nstv=Vector3.zero local nfw=Vector3.zero local ctl=nil
+local BIGR,BIGSZ,ONLYBIG=1500,15,false
+local BGF=1700 local ORF=4000 local BGK=30
+-- BUG: BSPIN giro fisico de cada bloco (rad/s) | BROT giro extra por tick (rad, 0 = desliga)
+local BSPIN,BROT=1000,1.2 local bslot={}
+-- REDEMOINHO: MS giro (rad/s) | RGK forca de cola | RBRK raio do freio
+local RGK,RBRK=12,3 local rslot={}
+-- FORMAS: tornado (alto, fino, flare no topo, espiral) | funil (cone largo, mais baixo)
+-- RHS/RHUP: coracao do REDEMOINHO (meia largura, altura do centro acima de voce) | NHS/NHUP: coracao do NORMAL
+-- CORACAO (so a borda): RHS/NHS = meia largura | RHUP/NHUP = altura do centro | NHD = distancia do coracao do NORMAL
+-- BOLA GIGANTE (REDEMOINHO, so a superficie, centrada em voce): BR raio | BUP altura do centro acima de voce
+-- CABO / TRONCO do NORMAL (cilindro reto, so a superficie, aponta pra onde a camera olha):
+-- NFN_L comprimento | NFN_D0 distancia ate o comeco | NFN_R0 raio (grossura)
+local SHP={TOR_H=60,TOR_R0=2.5,TOR_R1=22,TWIST=3,FUN_H=35,FUN_R0=2,FUN_R1=32,RHS=22,RHUP=28,NHS=30,NHUP=22,NHD=60,NFN_L=100,NFN_D0=15,NFN_R0=4,NFN_INV=false,BR=60,BUP=0,n=0}
+-- posicao estavel por bloco ao longo da borda (sequencia da razao aurea = espalha parelho, sem reembaralhar)
+SHP.next2=function()
+    SHP.n=SHP.n+1
+    return (SHP.n*0.7548776662)%1,((SHP.n*0.5698402909)%1)*math.pi*2
+end
+-- cabo/tronco: cilindro reto, mesma grossura de ponta a ponta
+SHP.bat=function(s)
+    return SHP.NFN_R0
+end
+SHP.next=function()
+    SHP.n=SHP.n+1
+    return ((SHP.n*0.6180339887)%1)*math.pi*2
+end
+local heartPt
+do
+    -- transforma uma lista fechada de pontos {x,y} numa funcao f(t,k) que devolve pontos
+    -- igualmente espacados ao longo do contorno (t em radianos, so serve de posicao estavel)
+    local function outline(pts)
+        local n=#pts
+        local len={[0]=0}
+        for i=1,n do
+            local a=pts[i] local b=pts[i%n+1]
+            len[i]=len[i-1]+math.sqrt((b[1]-a[1])^2+(b[2]-a[2])^2)
+        end
+        local total=len[n]
+        local M=320 local T={} local j=1
+        for m=0,M-1 do
+            local target=m/M*total
+            while j<n and len[j]<target do j+=1 end
+            local a=pts[j] local b=pts[j%n+1]
+            local seg=len[j]-len[j-1]
+            local f=seg>0 and (target-len[j-1])/seg or 0
+            T[m+1]={a[1]+(b[1]-a[1])*f,a[2]+(b[2]-a[2])*f}
+        end
+        return function(t,k)
+            local p=T[math.floor(((t/(math.pi*2))%1)*M)+1]
+            return p[1]*k,p[2]*k
+        end
+    end
+    local hp={}
+    for i=0,399 do
+        local t=i/400*math.pi*2
+        hp[#hp+1]={16*math.sin(t)^3,13*math.cos(t)-5*math.cos(2*t)-2*math.cos(3*t)-math.cos(4*t)+2.5}
+    end
+    heartPt=outline(hp)
+end
+local DAMP=0.5
+-- ANTI HACK: AR raio de varredura em volta de cada jogador | AT varre a cada N ticks (1 = todo frame)
+-- AFL/AU velocidade de arremesso | AFAR teleporta a peca AFAR studs pra longe NA HORA
+-- ART por quantos segundos a velocidade de fuga e reaplicada | ACD intervalo minimo pra jogar a mesma peca de novo
+local AR=400 local AT=1 local AFL,AU,ASP=5000000,3000000,120
+local ART=1.0 local AFAR=30000 local ACD=0.1
+local BFQ,BA=25,3
+local RB,RS=55,3.0
+local spin=0 local lt=os.clock() local ac=0
+local fat,fd={},{} local lfc=0 local ps=0
+
+local function isChar(o)
+    local m=o:FindFirstAncestorOfClass("Model")
+    while m do if PS:GetPlayerFromCharacter(m) then return true end m=m:FindFirstAncestorOfClass("Model") end
+    return false
+end
+
+local function camMove()
+    local cf=cam.CFrame
+    if not lastCF then lastCF=cf return false end
+    local pd=(cf.Position-lastCF.Position).Magnitude
+    local rd=(cf.LookVector-lastCF.LookVector).Magnitude
+    lastCF=cf
+    return pd>0.5 or rd>0.01
+end
+
+local function bigOf(o)
+    local s=o.Size
+    return math.clamp(math.max(s.X,s.Y,s.Z)/4,1,8)
+end
+
+local function fN(o,tp,sv)
+    o.Anchored=false o.CanCollide=false o.Massless=true
+    o.CustomPhysicalProperties=PhysicalProperties.new(1,0.3,0,1,1)
+    local d=tp-o.Position local m=d.Magnitude
+    local v=d*NGK
+    if m<NBRK then v=v*(m/NBRK) end
+    if v.Magnitude>NPF then v=v.Unit*NPF end
+    o.AssemblyLinearVelocity=sv+v
+    o.AssemblyAngularVelocity=Vector3.zero
+end
+
+local function fB(o,bt,t,ax)
+    o.Anchored=false o.CanCollide=false o.Massless=true
+    o.CustomPhysicalProperties=PhysicalProperties.new(1,0.2,0.1,1,1)
+    local tp=bt+Vector3.new(math.sin(t*BFQ)*BA,math.sin(t*BFQ*1.3+1)*BA,math.cos(t*BFQ*0.9+2)*BA)
+    local d=tp-o.Position
+    local s=math.min(BGF, d.Magnitude*BGK)
+    o.AssemblyLinearVelocity=d.Unit*s
+    if BROT>0 then o.CFrame=o.CFrame*CFrame.fromAxisAngle(ax,BROT) end
+    o.AssemblyAngularVelocity=ax*BSPIN
+end
+
+local function fO(o,tp,fv,sv)
+    o.Anchored=false o.CanCollide=false o.Massless=true
+    o.CustomPhysicalProperties=PhysicalProperties.new(0.5,0.1,0,1,1)
+    local d=tp-o.Position
+    local m=d.Magnitude
+    local v=d*RGK
+    if m<RBRK then v=v*(m/RBRK) end
+    if v.Magnitude>ORF then v=v.Unit*ORF end
+    o.AssemblyLinearVelocity=sv+fv+v
+    o.AssemblyAngularVelocity=Vector3.zero
+end
+
+local function anti()
+    local n=os.clock() local f=0 ps=0
+    for o,lt2 in pairs(fat) do
+        if o and o.Parent then
+            local dr=fd[o]
+            if dr and (n-lt2)<ART then o.AssemblyLinearVelocity=dr*AFL+Vector3.new(0,AU,0) end
+        end
+    end
+    for _,p in ipairs(PS:GetPlayers()) do
+        if p~=P and p.Character then
+            local h=p.Character:FindFirstChild("HumanoidRootPart")
+            if h then
+                ps+=1
+                for _,o0 in ipairs(workspace:GetPartBoundsInRadius(h.Position,AR)) do
+                    local o=o0.AssemblyRootPart or o0
+                    if o:IsA("BasePart") and not o.Anchored and not isChar(o) then
+                        local l=fat[o]
+                        if not l or (n-l)>ACD then
+                            fat[o]=n
+                            o.Anchored=false o.CanCollide=false o.Massless=true
+                            local aw=o.Position-h.Position
+                            if aw.Magnitude<0.1 then aw=Vector3.new(1,0,0) end
+                            aw=aw.Unit
+                            local sx=math.random(-10,10)/10 local sz=math.random(-10,10)/10
+                            local sd=Vector3.new(sx,0,sz)
+                            if sd.Magnitude<0.1 then sd=Vector3.new(1,0,0) end
+                            sd=sd.Unit
+                            local fin=(aw+sd*0.6).Unit
+                            fd[o]=fin
+                            local fh=Vector3.new(fin.X,0,fin.Z)
+                            if fh.Magnitude<0.1 then fh=Vector3.new(1,0,0) end
+                            o.CFrame=o.CFrame+(fh.Unit*AFAR+Vector3.new(0,AFAR*0.3,0))
+                            o.AssemblyLinearVelocity=fin*AFL+Vector3.new(0,AU,0)
+                            o.AssemblyAngularVelocity=Vector3.new(math.random(-ASP,ASP),math.random(-ASP,ASP),math.random(-ASP,ASP))
+                            f+=1
+                        end
+                    end
+                end
+            end
+        end
+    end
+    lfc=f
+end
+
+-- IGNORAR bloco que nao obedece: a cada IGN_EVERY s, se esta a mais de IGN_DMIN do alvo e
+-- nao chegou IGN_PROG mais perto, conta 1 falha; com IGN_STRIKES falhas vira ignorado.
+-- Ignorado: nao recebe forca. A cada IGN_PROBE s ele e testado de novo; se vier, sai da lista.
+local IGN_EVERY,IGN_DMIN,IGN_PROG,IGN_STRIKES,IGN_PROBE=1.0,6,1.0,3,4
+local ign,trk={},{}
+-- quando um bloco vira ignorado, tenta soltar o que pode estar puxando ele de volta
+-- (corda, mola, alinhamento, BodyPosition...). Feito uma vez por bloco.
+local freed=setmetatable({},{__mode="k"})
+local function free(o)
+    if freed[o] then return end
+    freed[o]=true
+    pcall(function()
+        for _,j in ipairs(o:GetJoints()) do
+            if j:IsA("Constraint") then j.Enabled=false end
+        end
+        for _,c in ipairs(o:GetChildren()) do
+            if c:IsA("BodyMover") then c:Destroy() end
+        end
+    end)
+end
+local function skip(o,tp,n)
+    local d=(tp-o.Position).Magnitude
+    local t=trk[o]
+    if not t then trk[o]={d=d,k=0,t=n,p=n} return false end
+    if ign[o] then
+        if d<=IGN_DMIN then ign[o]=nil t.k=0 t.d=d t.t=n return false end
+        if n-t.p>=IGN_PROBE then
+            ign[o]=nil t.k=IGN_STRIKES-1 t.d=d t.t=n t.p=n
+            return false
+        end
+        return true
+    end
+    if n-t.t>=IGN_EVERY then
+        if d>IGN_DMIN and (t.d-d)<IGN_PROG then t.k+=1 else t.k=0 end
+        t.d=d t.t=n
+        if t.k>=IGN_STRIKES then ign[o]=true t.p=n free(o) return true end
+    end
+    return false
+end
+
+local function goHome(h)
+    if visit then
+        if h then h.CFrame=visit.back h.AssemblyLinearVelocity=Vector3.zero end
+        lastVis[visit.o]=os.clock()
+        visit=nil
+    end
+end
+local function doVisit(h,n)
+    if visit then
+        local o=visit.o
+        if not VISIT or not (o and o.Parent) or n-visit.t0>=VIS_HOLD then
+            goHome(h)
+        else
+            h.CFrame=CFrame.new(o.Position+Vector3.new(0,VIS_UP,0))*visit.back.Rotation
+            h.AssemblyLinearVelocity=Vector3.zero
+        end
+        return
+    end
+    if not VISIT 
